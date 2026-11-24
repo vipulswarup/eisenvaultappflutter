@@ -8,6 +8,8 @@ import 'package:eisenvaultappflutter/screens/browse/handlers/folder_creation_han
 import 'package:eisenvaultappflutter/screens/browse/handlers/media_upload_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/rename_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/file_tap_handler.dart';
+import 'package:eisenvaultappflutter/screens/browse/checkout_screen.dart';
+import 'package:eisenvaultappflutter/services/document/classic_checkout_service.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/search_navigation_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/upload_navigation_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/widgets/browse_app_bar.dart';
@@ -658,10 +660,44 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 if (item.type != 'folder' && !item.isDepartment)
                   ListTile(
                     leading: const Icon(Icons.download),
-                    title: const Text('Download'),
+                    title: Text(
+                      [
+                            'classic',
+                            'alfresco',
+                          ].contains(widget.instanceType.toLowerCase())
+                          ? 'Open'
+                          : 'Download',
+                    ),
                     onTap: () {
                       Navigator.pop(sheetContext);
                       _fileTapHandler.handleFileTap(item);
+                    },
+                  ),
+                if (item.type != 'folder' &&
+                    !item.isDepartment &&
+                    [
+                      'classic',
+                      'alfresco',
+                    ].contains(widget.instanceType.toLowerCase()))
+                  ListTile(
+                    leading: const Icon(Icons.lock_outline),
+                    title: const Text('Check out / check in'),
+                    onTap: () async {
+                      Navigator.pop(sheetContext);
+                      final username =
+                          context.read<AuthStateManager>().username ?? '';
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder:
+                              (_) => CheckoutScreen(
+                                item: item,
+                                baseUrl: widget.baseUrl,
+                                token: widget.authToken,
+                                username: username,
+                              ),
+                        ),
+                      );
+                      if (mounted) await _refreshCurrentFolder();
                     },
                   ),
                 if (canSign)
@@ -739,6 +775,33 @@ class _BrowseScreenState extends State<BrowseScreen> {
   }
 
   Future<void> _handleSignWithOpenSign(BrowseItem item) async {
+    final checkoutService = ClassicCheckoutService(
+      widget.baseUrl,
+      widget.authToken,
+    );
+    try {
+      final checkout = await checkoutService.getState(item.id);
+      if (!mounted) return;
+      if (checkout.checkedOut) {
+        _showSnackBar(
+          'This document is checked out. Check it in or cancel the checkout before signing.',
+          isError: true,
+        );
+        return;
+      }
+    } catch (error) {
+      if (mounted) {
+        _showSnackBar(
+          'Could not verify checkout status: $error',
+          isError: true,
+        );
+      }
+      return;
+    } finally {
+      checkoutService.dispose();
+    }
+
+    if (!mounted) return;
     final authStateManager = Provider.of<AuthStateManager>(
       context,
       listen: false,

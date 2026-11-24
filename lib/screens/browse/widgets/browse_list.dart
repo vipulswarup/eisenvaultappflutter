@@ -139,6 +139,13 @@ class _BrowseListState extends State<BrowseList> {
               widget.onItemTap(item);
             }
           },
+          onDoubleTap: () {
+            if (widget.isInSelectionMode) {
+              widget.onItemSelectionChanged(item.id, !isSelected);
+            } else {
+              widget.onItemTap(item);
+            }
+          },
           onLongPress: () {
             if (!widget.isInSelectionMode) {
               widget.onItemLongPress(item);

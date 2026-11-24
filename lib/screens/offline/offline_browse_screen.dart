@@ -17,6 +17,7 @@ import 'package:eisenvaultappflutter/screens/generic_file_preview_screen.dart';
 import 'package:eisenvaultappflutter/utils/file_type_utils.dart';
 import 'package:eisenvaultappflutter/widgets/file_type_icon.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/auth_handler.dart';
+import 'package:eisenvaultappflutter/screens/browse/handlers/file_tap_handler.dart';
 
 /// OfflineBrowseScreen is a dedicated screen that shows only the offline content.
 /// It provides a simplified browsing experience focused solely on viewing offline content.
@@ -217,6 +218,16 @@ class _OfflineBrowseScreenState extends State<OfflineBrowseScreen> {
   Future<void> _handleFileTap(BrowseItem file) async {
     if (_offlineManager == null) {
       EVLogger.error('Offline manager not initialized');
+      return;
+    }
+    if (['classic', 'alfresco'].contains(widget.instanceType.toLowerCase())) {
+      await FileTapHandler(
+        context: context,
+        instanceType: widget.instanceType,
+        baseUrl: widget.baseUrl,
+        authToken: widget.authToken,
+        offlineManager: _offlineManager,
+      ).handleFileTap(file);
       return;
     }
     
@@ -653,7 +664,17 @@ class _OfflineBrowseScreenState extends State<OfflineBrowseScreen> {
                       itemCount: _items.length,
                       itemBuilder: (context, index) {
                         final item = _items[index];
-                        return ListTile(
+                        void activate() {
+                          if (item.type == 'folder' || item.isDepartment) {
+                            _navigateToFolder(item);
+                          } else {
+                            _handleFileTap(item);
+                          }
+                        }
+                        return InkWell(
+                          onTap: activate,
+                          onDoubleTap: activate,
+                          child: ListTile(
                           leading: _buildItemIcon(item),
                           title: Text(item.name),
                           subtitle: Text(
@@ -668,13 +689,7 @@ class _OfflineBrowseScreenState extends State<OfflineBrowseScreen> {
                             tooltip: 'Remove from offline storage',
                             onPressed: () => _removeFromOfflineStorage(item),
                           ),
-                          onTap: () {
-                            if (item.type == 'folder' || item.isDepartment) {
-                              _navigateToFolder(item);
-                            } else {
-                              _handleFileTap(item);
-                            }
-                          },
+                          ),
                         );
                       },
                     ),

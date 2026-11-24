@@ -43,7 +43,23 @@ class BrowseItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
+    void activate() {
+      if (selectionMode) {
+        onSelectionChanged?.call(!isSelected);
+      } else {
+        onTap();
+      }
+    }
+
+    return InkWell(
+      onTap: activate,
+      onDoubleTap: activate,
+      onLongPress: () {
+        if (!selectionMode && onSelectionChanged != null) {
+          onSelectionChanged!(true);
+        }
+      },
+      child: ListTile(
       leading: Stack(
         children: [
           _buildLeadingIcon(),
@@ -79,15 +95,7 @@ class BrowseItemTile extends StatelessWidget {
         style: TextStyle(color: EVColors.textGrey),
       ),
       trailing: _buildTrailing(context),
-      onTap: selectionMode
-          ? () => onSelectionChanged?.call(!isSelected)
-          : onTap,
-      onLongPress: () {
-        // Trigger selection mode on long press
-        if (!selectionMode && onSelectionChanged != null) {
-          onSelectionChanged!(true);
-        }
-      },
+      ),
     );
   }
 
