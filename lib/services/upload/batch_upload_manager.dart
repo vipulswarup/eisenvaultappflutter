@@ -40,6 +40,7 @@ class BatchUploadManager {
     String? description,
     int maxConcurrent = defaultMaxConcurrent,
     Future<String> Function(String relativePath)? resolveFolder,
+    bool Function()? cancelRemaining,
   }) async {
     if (maxConcurrent < 1) throw ArgumentError.value(maxConcurrent);
     if (files.isEmpty) {
@@ -65,6 +66,7 @@ class BatchUploadManager {
 
     // Process files in batches to limit concurrency
     for (int i = 0; i < files.length; i += maxConcurrent) {
+      if (cancelRemaining?.call() == true) break;
       final end =
           (i + maxConcurrent < files.length) ? i + maxConcurrent : files.length;
       final batch = files.sublist(i, end);

@@ -677,7 +677,7 @@ class ShareViewController: UIViewController {
         if let url = data as? URL {
             fileName = url.lastPathComponent
             do {
-                fileData = try Data(contentsOf: url)
+                fileData = try Data(contentsOf: url, options: .mappedIfSafe)
             } catch {
                 print("🔍 DEBUG: Error reading file data: \(error)")
                 completion(false)
@@ -726,85 +726,85 @@ class ShareViewController: UIViewController {
     }
     
     private func uploadToAngora(fileName: String, fileData: Data, baseUrl: String, authToken: String, parentFolderId: String, completion: @escaping (Bool) -> Void) {
-        let uploadUrlString = "\(baseUrl)/api/uploads"
-        
-        guard let uploadUrl = URL(string: uploadUrlString) else {
-            print("🔍 DEBUG: Invalid Angora upload URL: \(uploadUrlString)")
+        guard !fileData.isEmpty,
+              let repository = URL(string: baseUrl),
+              let host = repository.host else {
             completion(false)
             return
         }
-        
-        // Generate a unique file ID (simplified version - in production, use proper UUID)
-        let fileId = UUID().uuidString
-        
-        // Create multipart form data
-        let boundary = "Boundary-\(UUID().uuidString)"
-        var body = Data()
-        
-        // Add file data
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: application/octet-stream\r\n\r\n".data(using: .utf8)!)
-        body.append(fileData)
-        body.append("\r\n".data(using: .utf8)!)
-        
-        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
-        
-        // Create request
-        var request = URLRequest(url: uploadUrl)
-        request.httpMethod = "POST"
-        request.setValue(authToken, forHTTPHeaderField: "Authorization")
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("en", forHTTPHeaderField: "Accept-Language")
-        request.setValue("web", forHTTPHeaderField: "x-portal")
-        request.setValue("service-file", forHTTPHeaderField: "x-service-name")
-        request.setValue(fileId, forHTTPHeaderField: "x-file-id")
-        request.setValue(fileName, forHTTPHeaderField: "x-file-name")
-        request.setValue("0", forHTTPHeaderField: "x-start-byte")
-        request.setValue("\(fileData.count)", forHTTPHeaderField: "x-file-size")
-        request.setValue("true", forHTTPHeaderField: "x-resumable")
-        request.setValue("", forHTTPHeaderField: "x-relative-path")
-        request.setValue(parentFolderId, forHTTPHeaderField: "x-parent-id")
-        
-        if let customerHostname = UserDefaults(suiteName: "group.com.eisenvault.eisenvaultappflutter")?.string(forKey: "DMSCustomerHostname") {
-            request.setValue(customerHostname, forHTTPHeaderField: "x-customer-hostname")
+
+        let storedHost = UserDefaults(suiteName: "group.com.eisenvault.eisenvaultappflutter")?
+            .string(forKey: "DMSCustomerHostname")
+        let tenant = storedHost.flatMap { $0.isEmpty ? nil : $0 } ?? host
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+        let headers = [
+            "Authorization": authToken,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-portal": "web",
+            "x-service-name": "service-file",
+            "x-customer-hostname": tenant,
+            "x-file-id": UUID().uuidString,
+            "x-file-name": fileName.addingPercentEncoding(withAllowedCharacters: allowed) ?? fileName,
+            "x-file-size": String(fileData.count),
+            "x-start-byte": "0",
+            "x-parent-id": parentFolderId
+        ]
+
+        func post(_ path: String, _ payload: [String: Any]) async throws -> [String: Any] {
+            var request = URLRequest(url: repository.appendingPathComponent("api/uploads/" + path))
+            request.httpMethod = "POST"
+            request.allHTTPHeaderFields = headers
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw URLError(.badServerResponse)
+            }
+            return envelope["data"] as? [String: Any] ?? [:]
         }
-        
-        request.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
-        request.httpBody = body
-        
-        print("🔍 DEBUG: Uploading to Angora: \(uploadUrlString)")
-        print("🔍 DEBUG: Headers: x-file-id=\(fileId), x-parent-id=\(parentFolderId), x-file-size=\(fileData.count)")
-        
-        // Perform upload
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error = error {
-                print("🔍 DEBUG: Angora upload error: \(error)")
-                completion(false)
-                return
-            }
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("🔍 DEBUG: Angora upload response status: \(httpResponse.statusCode)")
-                
-                if httpResponse.statusCode == 201 || httpResponse.statusCode == 200 {
-                    print("🔍 DEBUG: File uploaded successfully to Angora: \(fileName)")
-                    completion(true)
-                } else {
-                    print("🔍 DEBUG: Angora upload failed with status: \(httpResponse.statusCode)")
-                    if let data = data, let responseString = String(data: data, encoding: .utf8) {
-                        print("🔍 DEBUG: Angora upload response: \(responseString)")
-                    }
-                    completion(false)
+
+        Task {
+            var completing = false
+            do {
+                let session = try await post("multipart/init", [:])
+                guard let uploadId = session["upload_id"] as? String, let key = session["key"] as? String else {
+                    throw URLError(.badServerResponse)
                 }
-            } else {
-                print("🔍 DEBUG: No HTTP response received for Angora upload")
-                completion(false)
+                let partSize = max(8 * 1024 * 1024, (fileData.count + 9999) / 10000)
+                var parts: [[String: Any]] = []
+                for start in stride(from: 0, to: fileData.count, by: partSize) {
+                    let number = parts.count + 1
+                    let signed = try await post("multipart/presign-batch", [
+                        "uploadId": uploadId, "key": key, "partNumbers": [number]
+                    ])
+                    guard let urls = signed["urls"] as? [String: String], let value = urls[String(number)],
+                          let url = URL(string: value), url.scheme == "https", url.host != nil else {
+                        throw URLError(.badServerResponse)
+                    }
+
+                    var request = URLRequest(url: url, timeoutInterval: 300)
+                    request.httpMethod = "PUT"
+                    let end = min(start + partSize, fileData.count)
+                    let lower = fileData.index(fileData.startIndex, offsetBy: start)
+                    let upper = fileData.index(fileData.startIndex, offsetBy: end)
+                    let (_, response) = try await URLSession.shared.upload(for: request, from: fileData.subdata(in: lower..<upper))
+                    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                          let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else {
+                        throw URLError(.badServerResponse)
+                    }
+                    parts.append(["PartNumber": number, "ETag": etag])
+                }
+                completing = true
+                _ = try await post("multipart/complete", ["uploadId": uploadId, "key": key, "parts": parts])
+                await MainActor.run { completion(true) }
+            } catch {
+                if !completing { _ = try? await post("abort", [:]) }
+                await MainActor.run { completion(false) }
             }
-        }.resume()
+        }
     }
-    
+
     private func uploadToClassic(fileName: String, fileData: Data, baseUrl: String, authToken: String, parentFolderId: String, completion: @escaping (Bool) -> Void) {
         // Create upload URL for Classic DMS
         let uploadUrlString = "\(baseUrl)/api/-default-/public/alfresco/versions/1/nodes/\(parentFolderId)/children"

@@ -104,6 +104,34 @@ class FileTapHandler {
     }
   }
 
+  Future<void> previewContent(
+    String fileName,
+    Future<dynamic> Function() load,
+  ) async {
+    if (_isOpening) return;
+    _isOpening = true;
+    _showLoadingOverlay();
+    try {
+      final content = await load();
+      if (!context.mounted) return;
+      _hideLoadingOverlay();
+      _openAppropriateViewer(fileName, getFileType(fileName), content);
+    } catch (error) {
+      EVLogger.error('Could not open document preview', error);
+      if (context.mounted) {
+        _hideLoadingOverlay();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Couldn’t open this preview. Please try again.'),
+          ),
+        );
+      }
+    } finally {
+      _hideLoadingOverlay();
+      _isOpening = false;
+    }
+  }
+
   Future<bool> _openOwnedWorkingCopy(BrowseItem document) async {
     final auth = AuthStateManager();
     final username = auth.username;

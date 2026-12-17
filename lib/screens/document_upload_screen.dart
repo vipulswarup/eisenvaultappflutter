@@ -38,6 +38,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
   final List<String> _selectionWarnings = [];
   final List<Uint8List> _bookmarks = [];
   final Map<String, FileUploadProgress> _fileProgress = {};
+  bool _cancelRemaining = false;
   final List<UploadFileItem> _failedFiles = [];
   bool _isUploading = false;
   bool _isSelecting = false;
@@ -168,6 +169,7 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
     if (files.isEmpty) return;
     setState(() {
       _isUploading = true;
+      _cancelRemaining = false;
       _fileProgress.clear();
       _batchProgress = null;
     });
@@ -191,18 +193,23 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
         ),
         parentFolderId: widget.parentFolderId,
         resolveFolder: _folderResolver.resolve,
+        cancelRemaining: () => _cancelRemaining,
       );
       if (!mounted) return;
       setState(() {
         final uploaded =
             result.successful.map((f) => f.destinationPath).toSet();
         _selectedFiles.removeWhere((f) => uploaded.contains(f.destinationPath));
-        final attempted = files.map((f) => f.destinationPath).toSet();
+        final attempted = {
+          ...uploaded,
+          ...result.failed.map((f) => f.destinationPath),
+        };
         _failedFiles.removeWhere((f) => attempted.contains(f.destinationPath));
         _failedFiles.addAll(result.failed);
       });
       _message(
-        '${result.successCount} items uploaded, ${result.failureCount} failed.',
+        '${result.successCount} items uploaded, ${result.failureCount} failed'
+        '${_cancelRemaining ? ', ${files.length - result.successCount - result.failureCount} skipped' : ''}.',
         error: result.failed.isNotEmpty,
       );
       // Stay on the review screen so results are visible and more items can be added.
@@ -328,7 +335,9 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                                   ),
                           title: Text(file.destinationPath),
                           subtitle: Text(
-                            errors.isNotEmpty
+                            progress?.status == FileUploadStatus.inProgress
+                                ? 'Uploading ${progress!.percentComplete.clamp(0, 100).round()}%'
+                                : errors.isNotEmpty
                                 ? errors.first.errorMessage!
                                 : progress?.status ??
                                     (file.isDirectory
@@ -367,6 +376,18 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen> {
                 icon: const Icon(Icons.cloud_upload),
                 label: Text(_isUploading ? 'Uploading…' : 'Upload All Items'),
               ),
+              if (_isUploading)
+                OutlinedButton(
+                  onPressed:
+                      _cancelRemaining
+                          ? null
+                          : () => setState(() => _cancelRemaining = true),
+                  child: Text(
+                    _cancelRemaining
+                        ? 'Finishing active uploads…'
+                        : 'Cancel remaining uploads',
+                  ),
+                ),
               if (_failedFiles.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _uploadFiles(_failedFiles),

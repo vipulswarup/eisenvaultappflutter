@@ -37,6 +37,49 @@ class RecordingUpload extends BaseUploadService {
 
 void main() {
   test(
+    'cancel keeps unstarted files queued and retry sends only failures',
+    () async {
+      final service = RecordingUpload();
+      final manager = BatchUploadManager();
+      final files = [
+        for (final name in ['done.txt', 'retry.txt', 'queued.txt'])
+          UploadFileItem(name: name, bytes: Uint8List(1)),
+      ];
+      final partial = await manager.uploadBatch(
+        files: files,
+        uploadService: service,
+        parentFolderId: 'root',
+        cancelRemaining: () => service.uploads.isNotEmpty,
+      );
+
+      expect(partial.successful.map((file) => file.name), ['done.txt']);
+      expect(partial.failed.map((file) => file.name), ['retry.txt']);
+      expect(service.uploads, ['root/done.txt']);
+
+      service.fail = false;
+      final retry = await manager.uploadBatch(
+        files: partial.failed,
+        uploadService: service,
+        parentFolderId: 'root',
+      );
+      expect(retry.isFullySuccessful, true);
+      expect(service.uploads, ['root/done.txt', 'root/retry.txt']);
+
+      final resumed = await manager.uploadBatch(
+        files: [files.last],
+        uploadService: service,
+        parentFolderId: 'root',
+      );
+      expect(resumed.isFullySuccessful, true);
+      expect(service.uploads, [
+        'root/done.txt',
+        'root/retry.txt',
+        'root/queued.txt',
+      ]);
+    },
+  );
+
+  test(
     'folder scan preserves nesting and empty folders; skips links and duplicates',
     () async {
       final root = await Directory.systemTemp.createTemp('ev-upload-');

@@ -28,11 +28,11 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   late SearchScreenController _controller;
   final TextEditingController _searchController = TextEditingController();
-  
+
   @override
   void initState() {
     super.initState();
-    
+
     // Initialize controller
     _controller = SearchScreenController(
       baseUrl: widget.baseUrl,
@@ -44,7 +44,7 @@ class _SearchScreenState extends State<SearchScreen> {
         }
       },
     );
-    
+
     // Set initial query if provided
     if (widget.initialQuery != null && widget.initialQuery!.isNotEmpty) {
       _searchController.text = widget.initialQuery!;
@@ -52,12 +52,15 @@ class _SearchScreenState extends State<SearchScreen> {
       _performSearch(widget.initialQuery!);
     }
   }
-  
+
   void _performSearch(String query) {
-    if (query.trim().isEmpty) return;
+    if (query.trim().isEmpty) {
+      _clearSearch();
+      return;
+    }
     _controller.search(query);
   }
-  
+
   void _clearSearch() {
     _searchController.clear();
     _controller.clearResults();
@@ -84,11 +87,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 _controller.updateSort(sortBy, isAscending);
               },
             ),
-          
+
           // Main content area
-          Expanded(
-            child: _buildContent(),
-          ),
+          Expanded(child: _buildContent()),
         ],
       ),
     );
@@ -97,53 +98,49 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _buildContent() {
     // Show loading indicator while searching
     if (_controller.isLoading) {
-      return SearchLoadingIndicator(
-        searchQuery: _searchController.text,
-      );
+      return SearchLoadingIndicator(searchQuery: _controller.query);
     }
-    
+
+    if (_controller.error != null && !_controller.hasResults) {
+      return Center(child: _pageActions());
+    }
+
     // Show empty state for initial screen (no search performed yet)
     if (!_controller.hasSearched && _controller.results.isEmpty) {
       return const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.search,
-              size: 64,
-              color: EVColors.iconGrey,
-            ),
+            Icon(Icons.search, size: 64, color: EVColors.iconGrey),
             SizedBox(height: 16),
             Text(
               'Search for documents, folders, or departments',
-              style: TextStyle(
-                fontSize: 16,
-                color: EVColors.textSecondary,
-              ),
+              style: TextStyle(fontSize: 16, color: EVColors.textSecondary),
               textAlign: TextAlign.center,
             ),
           ],
         ),
       );
     }
-    
+
     // Show empty results state when search returned no matches
     if (_controller.hasSearched && _controller.results.isEmpty) {
       return EmptySearchResults(
-        searchQuery: _searchController.text,
+        searchQuery: _controller.query,
         onClearSearch: _clearSearch,
       );
     }
-    
+
     // Show results list
     return ListView.builder(
-      itemCount: _controller.results.length,
+      itemCount: _controller.results.length + (_controller.hasMore ? 1 : 0),
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemBuilder: (context, index) {
+        if (index == _controller.results.length) return _pageActions();
         final item = _controller.results[index];
         return SearchResultItem(
           item: item,
-          searchQuery: _searchController.text,
+          searchQuery: _controller.query,
           onTap: () {
             // Return the selected item to the browse screen
             Navigator.of(context).pop(item);
@@ -152,7 +149,27 @@ class _SearchScreenState extends State<SearchScreen> {
       },
     );
   }
-  
+
+  Widget _pageActions() {
+    if (_controller.isLoadingMore) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _controller.error;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (error != null) Text(error, textAlign: TextAlign.center),
+          TextButton(
+            onPressed: error == null ? _controller.loadMore : _controller.retry,
+            child: Text(error == null ? 'Load more' : 'Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _searchController.dispose();

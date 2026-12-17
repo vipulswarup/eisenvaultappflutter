@@ -9,6 +9,11 @@ import 'package:eisenvaultappflutter/screens/browse/handlers/media_upload_handle
 import 'package:eisenvaultappflutter/screens/browse/handlers/rename_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/file_tap_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/checkout_screen.dart';
+import 'package:eisenvaultappflutter/screens/browse/document_details_screen.dart';
+import 'package:eisenvaultappflutter/services/document/document_service.dart';
+import 'package:eisenvaultappflutter/services/document/document_version_service.dart';
+import 'package:eisenvaultappflutter/services/permissions/angora_permission_service.dart';
+import 'package:eisenvaultappflutter/services/upload/angora/angora_upload_service.dart';
 import 'package:eisenvaultappflutter/services/document/classic_checkout_service.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/search_navigation_handler.dart';
 import 'package:eisenvaultappflutter/screens/browse/handlers/upload_navigation_handler.dart';
@@ -477,74 +482,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
                                 ? const Center(
                                   child: CircularProgressIndicator(),
                                 )
-                                : _controller!.isLoading
-                                ? const Center(
-                                  child: CircularProgressIndicator(),
-                                )
-                                : _controller!.items.isEmpty
-                                ? Center(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const Icon(
-                                        Icons.folder_off,
-                                        color: EVColors.textFieldHint,
-                                        size: 48,
-                                      ),
-                                      const SizedBox(height: 16),
-                                      const Text(
-                                        'No content available in this folder',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: EVColors.textFieldHint,
-                                        ),
-                                      ),
-                                      if (_controller!.errorMessage !=
-                                          null) ...[
-                                        const SizedBox(height: 16),
-                                        Container(
-                                          padding: const EdgeInsets.all(16),
-                                          margin: const EdgeInsets.symmetric(
-                                            horizontal: 32,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: EVColors.statusError
-                                                .withOpacity(0.1),
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                            border: Border.all(
-                                              color: EVColors.statusError
-                                                  .withOpacity(0.3),
-                                            ),
-                                          ),
-                                          child: Column(
-                                            children: [
-                                              const Icon(
-                                                Icons.error_outline,
-                                                color: EVColors.statusError,
-                                                size: 24,
-                                              ),
-                                              const SizedBox(height: 8),
-                                              Text(
-                                                'Error: ${_controller!.errorMessage}',
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                  color: EVColors.statusError,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                )
                                 : BrowseList(
                                   items: _controller!.items,
                                   isLoading: _controller!.isLoading,
                                   errorMessage: _controller!.errorMessage,
+                                  pageError: _controller!.pageError,
                                   onItemTap: _handleItemTap,
                                   onItemLongPress: _handleItemLongPress,
                                   isOffline: _controller!.isOffline,
@@ -611,9 +553,142 @@ class _BrowseScreenState extends State<BrowseScreen> {
     super.dispose();
   }
 
+  Future<void> _showDocumentDetails(
+    BrowseItem item,
+    List<String> folderPath,
+    String? parentId,
+  ) async {
+    final auth = context.read<AuthStateManager>();
+    final token =
+        auth.baseUrl == widget.baseUrl
+            ? auth.currentToken ?? widget.authToken
+            : widget.authToken;
+    final isAngora = widget.instanceType.toLowerCase() == 'angora';
+    final versions = DocumentVersionService(
+      baseUrl: widget.baseUrl,
+      authToken: token,
+      instanceType: widget.instanceType,
+      customerHostname: widget.customerHostname,
+    );
+    final documents = DocumentServiceFactory.getService(
+      isAngora ? 'Angora' : 'Alfresco',
+      widget.baseUrl,
+      token,
+    );
+    final canTargetVersion = isAngora && parentId != null && parentId != 'root';
+    final canUploadVersion =
+        canTargetVersion
+            ? AngoraPermissionService(widget.baseUrl, token)
+                .getNodePermissions(item.id)
+                .timeout(const Duration(seconds: 8))
+                .then(
+                  (permissions) =>
+                      permissions['edit_document_content'] == true ||
+                      permissions['allow_editing_document_content_of_self'] ==
+                          true,
+                  onError: (Object _) => false,
+                )
+            : null;
+    final username = auth.username ?? '';
+    var refreshFolder = false;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    Widget details() => DocumentDetailsScreen(
+      document: item,
+      folderPath: folderPath,
+      versions: versions,
+      sidePanel: wide,
+      canUploadVersion: canUploadVersion,
+      uploadVersion:
+          canTargetVersion
+              ? (file, note, onProgress) async {
+                try {
+                  await AngoraUploadService(
+                    baseUrl: widget.baseUrl,
+                    authToken: token,
+                    customerHostname: widget.customerHostname,
+                  ).uploadNewVersion(
+                    parentFolderId: parentId,
+                    documentId: item.id,
+                    documentName: item.name,
+                    filePath: file.path,
+                    comment: note,
+                    onProgressUpdate: onProgress,
+                  );
+                  refreshFolder = true;
+                } on AngoraVersionUploadUnconfirmed {
+                  refreshFolder = true;
+                  rethrow;
+                }
+              }
+              : null,
+      manageCheckout:
+          !isAngora && username.isNotEmpty
+              ? () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder:
+                        (_) => CheckoutScreen(
+                          item: item,
+                          baseUrl: widget.baseUrl,
+                          token: token,
+                          username: username,
+                        ),
+                  ),
+                );
+                refreshFolder = true;
+              }
+              : null,
+      openCurrent:
+          () => _fileTapHandler.previewContent(
+            item.name,
+            () => documents.getDocumentContent(item),
+          ),
+      openVersion:
+          (version) => _fileTapHandler.previewContent(
+            version.name?.isNotEmpty == true ? version.name! : item.name,
+            () => versions.download(item.id, version.id),
+          ),
+    );
+
+    if (wide) {
+      await showDialog<void>(
+        context: context,
+        builder:
+            (_) => Dialog(
+              alignment: Alignment.centerRight,
+              insetPadding: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.horizontal(
+                  left: Radius.circular(16),
+                ),
+              ),
+              child: SizedBox(
+                width: 460,
+                height: double.infinity,
+                child: details(),
+              ),
+            ),
+      );
+    } else {
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => details()));
+    }
+    if (refreshFolder && mounted) await _refreshCurrentFolder();
+  }
+
   Future<void> _handleItemLongPress(BrowseItem item) async {
     if (_controller?.isOffline ?? false) return;
 
+    final parentId = _controller?.currentFolder?.id;
+    final folderPath = [
+      'Home',
+      for (final folder in _controller?.navigationStack ?? <BrowseItem>[])
+        if (folder.id != 'root') folder.name,
+      if (_controller?.currentFolder case final folder?)
+        if (folder.id != 'root') folder.name,
+    ];
     final bool isOffline = await _offlineManager!.isItemOffline(item.id);
     final bool isFavorite = await _isItemFavorite(item.id);
     if (!mounted) return;
@@ -630,6 +705,15 @@ class _BrowseScreenState extends State<BrowseScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (item.type != 'folder' && !item.isDepartment)
+                  ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('Document details'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _showDocumentDetails(item, folderPath, parentId);
+                    },
+                  ),
                 ListTile(
                   leading: Icon(
                     isFavorite ? Icons.star : Icons.star_border,

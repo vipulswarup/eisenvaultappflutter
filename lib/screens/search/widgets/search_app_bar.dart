@@ -62,10 +62,7 @@ class _SearchAppBarState extends State<SearchAppBar> {
             icon: const Icon(Icons.clear, color: EVColors.appBarForeground),
             onPressed: () {
               _searchController.clear();
-              // If query is already empty, don't trigger search again
-              if (widget.initialQuery.isNotEmpty) {
-                widget.onSearch('');
-              }
+              widget.onSearch('');
             },
           ),
         ),

@@ -259,99 +259,62 @@ class BrowseScreenController extends ChangeNotifier {
     }
   }
 
-  /// Load more items when scrolling to the end of the list
-  Future<void> loadMoreItems() async {
-    if (currentFolder == null) {
-      await loadMoreDepartments();
-    } else {
-      await _loadMoreFolderItems();
-    }
-  }
+  int _folderRequest = 0;
+  String? pageError;
 
-  Future<void> _loadMoreFolderItems() async {
-    if (!_hasMoreItems || _isLoadingMore || currentFolder == null) return;
+  bool _isCurrent(int request) => !_disposed && request == _folderRequest;
+
+  BrowseItem get _rootItem => BrowseItem(
+    id: 'root',
+    name: 'Root',
+    type: 'folder',
+    isDepartment: instanceType.toLowerCase() == 'angora',
+  );
+
+  Future<void> loadMoreItems() async {
+    if (_disposed ||
+        !_hasMoreItems ||
+        isLoading ||
+        _isLoadingMore ||
+        _isOffline) {
+      return;
+    }
+    final request = _folderRequest;
+    final folder = currentFolder ?? _rootItem;
+    final nextPage = _currentPage + 1;
     _isLoadingMore = true;
-    onStateChanged?.call();
+    pageError = null;
+    _notifyListeners();
     try {
-      final nextPage = _currentPage + 1;
-      final skipCount = nextPage * _itemsPerPage;
-      final browseService = _getBrowseService();
-      final moreItems = await browseService.getChildren(
-        currentFolder!,
-        skipCount: skipCount,
+      final page = await _getBrowseService().getChildren(
+        folder,
+        skipCount: nextPage * _itemsPerPage,
         maxItems: _itemsPerPage,
       );
-      if (moreItems.isEmpty) {
-        _hasMoreItems = false;
-      } else {
-        _currentPage = nextPage;
-        _allItems.addAll(moreItems);
-        _applyFilterAndSort();
-      }
+      if (!_isCurrent(request) || _isOffline) return;
+      _allItems = [..._allItems, ...page];
+      _currentPage = nextPage;
+      _hasMoreItems = page.length >= _itemsPerPage;
+      _applyFilterAndSort();
     } catch (e) {
+      if (!_isCurrent(request) || _isOffline) return;
       EVLogger.error('Failed to load more items', e);
-      errorMessage = 'Failed to load more items: ${e.toString()}';
+      pageError = 'Couldn’t load more items.';
     } finally {
-      _isLoadingMore = false;
-      onStateChanged?.call();
+      if (_isCurrent(request)) {
+        _isLoadingMore = false;
+        _notifyListeners();
+      }
     }
   }
 
   void setLoading(bool loading) {
     isLoading = loading;
-    onStateChanged?.call();
+    _notifyListeners();
   }
 
-  /// Loads folder contents without changing navigation
-  Future<void> loadFolderContents(BrowseItem folder) async {
-    if (isLoading) return;
+  Future<void> loadFolderContents(BrowseItem folder) => _loadFolder(folder);
 
-    try {
-      isLoading = true;
-      errorMessage = null;
-      _notifyListeners();
-
-      // Set current folder
-      currentFolder = folder;
-
-      // Check both actual connectivity and forced offline mode
-      _isOffline = await _resolveOfflineState();
-
-      // Load folder contents
-      if (_isOffline) {
-        final offlineItems = await _offlineManager.getOfflineItems(folder.id);
-        _allItems = offlineItems;
-        _hasMoreItems = false;
-      } else {
-        final browseService = _getBrowseService();
-
-        final result = await browseService.getChildren(
-          folder,
-          skipCount: 0,
-          maxItems: _itemsPerPage,
-        );
-
-        _allItems = result;
-        _hasMoreItems = result.length >= _itemsPerPage;
-      }
-
-      // Reset pagination
-      _currentPage = 0;
-
-      // Apply filters and sorting
-      _applyFilterAndSort();
-    } catch (e) {
-      EVLogger.error('FOLDER NAVIGATION: Error loading folder contents', {
-        'error': e.toString(),
-      });
-      errorMessage = 'Failed to load folder contents: ${e.toString()}';
-    } finally {
-      isLoading = false;
-      _notifyListeners();
-    }
-  }
-
-  // Add getters for pagination state
   bool get isLoadingMore => _isLoadingMore;
   bool get hasMoreItems => _hasMoreItems;
 
@@ -390,207 +353,61 @@ class BrowseScreenController extends ChangeNotifier {
     items = filteredSorted;
   }
 
-  /// Loads top-level departments/folders
-  Future<void> loadDepartments() async {
-    EVLogger.productionLog('=== LOAD DEPARTMENTS START ===');
-    EVLogger.productionLog('Instance Type: $instanceType');
-    EVLogger.productionLog('Base URL: $baseUrl');
-    EVLogger.productionLog(
-      'Auth Token: ${authToken.isNotEmpty ? "Present (${authToken.length} chars)" : "EMPTY"}',
-    );
-
-    isLoading = true;
-    errorMessage = null;
-    _currentPage = 0;
-    _hasMoreItems = !_isOffline;
-
-    // Clear navigation stack and current folder when going to home
+  Future<void> loadDepartments() {
     navigationStack.clear();
-    currentFolder = null;
-    items = [];
+    return _loadFolder(null);
+  }
+
+  Future<void> navigateToFolder(BrowseItem folder) {
+    final previous = currentFolder;
+    if (previous?.id == 'root') {
+      navigationStack.clear();
+    } else if (previous != null && previous.id != folder.id) {
+      navigationStack.add(previous);
+    }
+    return _loadFolder(folder);
+  }
+
+  Future<void> _loadFolder(BrowseItem? folder) async {
+    if (_disposed) return;
+    final request = ++_folderRequest;
+    currentFolder = folder;
+    isLoading = true;
+    _isLoadingMore = false;
+    _hasMoreItems = false;
+    _currentPage = 0;
     _allItems = [];
-
-    _notifyListeners();
-
-    try {
-      // Check both actual connectivity and forced offline mode
-      _isOffline = await _resolveOfflineState();
-      EVLogger.productionLog('Offline mode: $_isOffline');
-
-      if (_isOffline) {
-        EVLogger.productionLog('Loading offline items...');
-        final offlineItems = await _offlineManager.getOfflineItems(null);
-        _allItems = offlineItems;
-        _hasMoreItems = false;
-        EVLogger.productionLog('Loaded ${offlineItems.length} offline items');
-      } else {
-        EVLogger.productionLog('Creating browse service...');
-        final browseService = _getBrowseService();
-        EVLogger.productionLog('Browse service created successfully');
-
-        final rootItem = BrowseItem(
-          id: 'root',
-          name: 'Root',
-          type: 'folder',
-          isDepartment: instanceType == 'Angora',
-        );
-        EVLogger.productionLog('Root item created: ${rootItem.id}');
-
-        EVLogger.productionLog('Calling getChildren on browse service...');
-        final loadedItems = await browseService.getChildren(
-          rootItem,
-          skipCount: 0,
-          maxItems: _itemsPerPage,
-        );
-        EVLogger.productionLog(
-          'Successfully loaded ${loadedItems.length} items',
-        );
-        _allItems = loadedItems;
-        // Angora departments API returns all items in one call; no pagination at root
-        _hasMoreItems =
-            instanceType.toLowerCase() != 'angora' &&
-            loadedItems.length >= _itemsPerPage;
-      }
-
-      // Apply filters and sorting
-      _applyFilterAndSort();
-    } catch (e) {
-      EVLogger.error('Error loading departments', e);
-      EVLogger.productionLog('Error type: ${e.runtimeType}');
-      EVLogger.productionLog('Error message: ${e.toString()}');
-      errorMessage = 'Failed to load departments: ${e.toString()}';
-    } finally {
-      isLoading = false;
-      _notifyListeners();
-      EVLogger.productionLog('=== LOAD DEPARTMENTS END ===');
-    }
-  }
-
-  /// Loads more departments/sites for pagination
-  Future<void> loadMoreDepartments() async {
-    if (!_hasMoreItems ||
-        isLoading ||
-        _isLoadingMore ||
-        currentFolder != null) {
-      return;
-    }
-    _isLoadingMore = true;
+    items = [];
+    errorMessage = null;
+    pageError = null;
     _notifyListeners();
     try {
-      final browseService = _getBrowseService();
-      final rootItem = BrowseItem(
-        id: 'root',
-        name: 'Root',
-        type: 'folder',
-        isDepartment: instanceType == 'Angora',
-      );
-      final nextPage = _currentPage + 1;
-      final skipCount = nextPage * _itemsPerPage;
-      final loadedItems = await browseService.getChildren(
-        rootItem,
-        skipCount: skipCount,
-        maxItems: _itemsPerPage,
-      );
-      _allItems.addAll(loadedItems);
-      if (loadedItems.length < _itemsPerPage) {
-        _hasMoreItems = false;
-      } else {
-        _currentPage = nextPage;
-      }
+      final offline = await _resolveOfflineState();
+      if (!_isCurrent(request)) return;
+      final page =
+          offline
+              ? await _offlineManager.getOfflineItems(folder?.id)
+              : await _getBrowseService().getChildren(
+                folder ?? _rootItem,
+                skipCount: 0,
+                maxItems: _itemsPerPage,
+              );
+      if (!_isCurrent(request)) return;
+      _isOffline = offline;
+      _allItems = page;
+      final angoraRoot =
+          folder == null && instanceType.toLowerCase() == 'angora';
+      _hasMoreItems = !offline && !angoraRoot && page.length >= _itemsPerPage;
       _applyFilterAndSort();
     } catch (e) {
-      EVLogger.error('Error loading more departments', e);
-      errorMessage = 'Failed to load more departments: ${e.toString()}';
+      if (!_isCurrent(request)) return;
+      EVLogger.error('Failed to load folder contents', e);
+      errorMessage = 'Couldn’t load folder contents.';
     } finally {
-      _isLoadingMore = false;
-      _notifyListeners();
-    }
-  }
-
-  /// Navigates to a specific folder and loads its contents
-  Future<void> navigateToFolder(BrowseItem folder) async {
-    EVLogger.productionLog('=== NAVIGATE TO FOLDER START ===');
-    EVLogger.productionLog('Folder ID: ${folder.id}');
-    EVLogger.productionLog('Folder Name: ${folder.name}');
-    EVLogger.productionLog('Is Department: ${folder.isDepartment}');
-    EVLogger.productionLog('Current isLoading: $isLoading');
-
-    // Don't navigate if we're already loading (unless it's been loading for too long)
-    if (isLoading) {
-      EVLogger.productionLog('Controller is already loading, waiting...');
-      // Wait a bit and try again if still loading
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (isLoading) {
-        EVLogger.productionLog('Still loading after wait, proceeding anyway');
-        // Reset loading state and proceed
+      if (_isCurrent(request)) {
         isLoading = false;
+        _notifyListeners();
       }
-    }
-
-    try {
-      isLoading = true;
-      errorMessage = null;
-      _notifyListeners();
-
-      // Check both actual connectivity and forced offline mode
-      _isOffline = await _resolveOfflineState();
-      EVLogger.productionLog('Offline mode: $_isOffline');
-
-      // No special handling for departments/sites; just load their children
-      if (_isOffline) {
-        EVLogger.productionLog(
-          'Loading offline items for folder: ${folder.id}',
-        );
-        final offlineItems = await _offlineManager.getOfflineItems(folder.id);
-        _allItems = offlineItems;
-        _hasMoreItems = false;
-        EVLogger.productionLog('Loaded ${offlineItems.length} offline items');
-      } else {
-        EVLogger.productionLog('Creating browse service...');
-        final browseService = _getBrowseService();
-        EVLogger.productionLog(
-          'Browse service created, calling getChildren...',
-        );
-
-        final result = await browseService.getChildren(
-          folder,
-          skipCount: 0,
-          maxItems: _itemsPerPage,
-        );
-
-        EVLogger.productionLog('Successfully loaded ${result.length} items');
-        _allItems = result;
-        _hasMoreItems = result.length >= _itemsPerPage;
-      }
-
-      // Apply filters and sorting
-      _applyFilterAndSort();
-
-      // Update navigation stack after loading contents
-      if (currentFolder != null && currentFolder!.id != 'root') {
-        navigationStack.add(currentFolder!);
-      } else if (currentFolder?.id == 'root') {
-        // Clear navigation stack when coming from root
-        navigationStack.clear();
-      }
-
-      // Set current folder
-      currentFolder = folder;
-
-      // Reset pagination
-      _currentPage = 0;
-    } catch (e) {
-      EVLogger.error('FOLDER NAVIGATION: Error navigating to folder', {
-        'error': e.toString(),
-        'folderId': folder.id,
-        'folderName': folder.name,
-      });
-      errorMessage = 'Failed to load folder contents: ${e.toString()}';
-    } finally {
-      // Always reset loading state
-      isLoading = false;
-      EVLogger.productionLog('=== NAVIGATE TO FOLDER END ===');
-      _notifyListeners();
     }
   }
 
@@ -600,9 +417,6 @@ class BrowseScreenController extends ChangeNotifier {
     final newStack = navigationStack.sublist(0, index);
 
     navigationStack = newStack;
-    currentFolder = targetFolder;
-    _notifyListeners();
-
     loadFolderContents(targetFolder);
   }
 

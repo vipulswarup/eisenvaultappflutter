@@ -7,6 +7,7 @@ class BrowseList extends StatefulWidget {
   final List<BrowseItem> items;
   final bool isLoading;
   final String? errorMessage;
+  final String? pageError;
   final Function(BrowseItem) onItemTap;
   final Function(BrowseItem) onItemLongPress;
   final bool isOffline;
@@ -22,6 +23,7 @@ class BrowseList extends StatefulWidget {
     required this.items,
     required this.isLoading,
     this.errorMessage,
+    this.pageError,
     required this.onItemTap,
     required this.onItemLongPress,
     required this.isOffline,
@@ -39,7 +41,6 @@ class BrowseList extends StatefulWidget {
 
 class _BrowseListState extends State<BrowseList> {
   late ScrollController _scrollController;
-  bool _isLoadingMore = false;
 
   @override
   void initState() {
@@ -60,20 +61,8 @@ class _BrowseListState extends State<BrowseList> {
         _scrollController.position.maxScrollExtent - 200) {
       if (widget.hasMoreItems &&
           !widget.isLoadingMore &&
-          !_isLoadingMore &&
-          widget.onLoadMore != null) {
-        setState(() {
-          _isLoadingMore = true;
-        });
-        widget.onLoadMore!();
-        // Reset loading state after a short delay to allow the controller to update
-        Future.delayed(const Duration(milliseconds: 100), () {
-          if (mounted) {
-            setState(() {
-              _isLoadingMore = false;
-            });
-          }
-        });
+          widget.pageError == null) {
+        widget.onLoadMore?.call();
       }
     }
   }
@@ -105,7 +94,7 @@ class _BrowseListState extends State<BrowseList> {
       );
     }
 
-    if (widget.items.isEmpty) {
+    if (widget.items.isEmpty && !widget.hasMoreItems) {
       return const Center(
         child: Text(
           'No items found',
@@ -117,15 +106,27 @@ class _BrowseListState extends State<BrowseList> {
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 96),
       controller: _scrollController,
-      itemCount:
-          widget.items.length +
-          (widget.isLoadingMore || _isLoadingMore ? 1 : 0),
+      itemCount: widget.items.length + (widget.hasMoreItems ? 1 : 0),
       itemBuilder: (context, index) {
-        if (index == widget.items.length &&
-            (widget.isLoadingMore || _isLoadingMore)) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Center(child: CircularProgressIndicator()),
+        if (index == widget.items.length) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child:
+                  widget.isLoadingMore
+                      ? const CircularProgressIndicator()
+                      : Column(
+                        children: [
+                          if (widget.pageError != null) Text(widget.pageError!),
+                          TextButton(
+                            onPressed: widget.onLoadMore,
+                            child: Text(
+                              widget.pageError == null ? 'Load more' : 'Retry',
+                            ),
+                          ),
+                        ],
+                      ),
+            ),
           );
         }
         final item = widget.items[index];

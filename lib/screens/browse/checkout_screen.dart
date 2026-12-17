@@ -188,7 +188,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       selected = await openFile();
     }
     if (selected == null || !mounted) return;
-    final comment = TextEditingController();
+    var comment = '';
     bool major = false;
     final result = await showDialog<(String, bool)>(
       context: context,
@@ -197,13 +197,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             builder:
                 (context, update) => AlertDialog(
                   title: Text('Check in ${widget.item.name}'),
+                  scrollable: true,
                   content: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(selected!.name),
                       TextField(
-                        controller: comment,
-                        onChanged: (_) => update(() {}),
+                        onChanged: (value) => update(() => comment = value),
                         decoration: const InputDecoration(
                           labelText: 'Version comment (required)',
                         ),
@@ -226,10 +226,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                     TextButton(
                       onPressed:
-                          comment.text.trim().isEmpty
+                          comment.trim().isEmpty
                               ? null
                               : () => Navigator.pop(context, (
-                                comment.text.trim(),
+                                comment.trim(),
                                 major,
                               )),
                       child: const Text('Check in'),
@@ -238,7 +238,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
           ),
     );
-    comment.dispose();
     if (result == null) return;
     // File pickers can return a provider-backed XFile that disappears later.
     // Keep a stable copy and the user's version choices until Alfresco confirms

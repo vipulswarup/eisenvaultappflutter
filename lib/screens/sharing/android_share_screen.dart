@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:eisenvaultappflutter/services/upload/angora/angora_upload_service.dart';
 import 'package:flutter/material.dart';
 import 'package:eisenvaultappflutter/constants/colors.dart';
 import 'package:eisenvaultappflutter/services/sharing/android_share_service.dart';
@@ -1146,52 +1148,20 @@ class _AndroidShareScreenState extends State<AndroidShareScreen> {
     });
   }
   
-  Future<void> _uploadToAngoraDMS(List<int> fileBytes, String fileName, String folderId) async {
-    // Use /api/uploads endpoint (same as iOS Share Extension)
-    final url = Uri.parse('$baseUrl/api/uploads');
-    
-    // Generate a unique file ID in Angora format: parentId_fileName_fileSize_timestamp
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final fileId = '${folderId}_${fileName}_${fileBytes.length}_$timestamp';
-    
-    final request = http.MultipartRequest('POST', url);
-    // For Angora DMS, authToken is just the token (no "Bearer" prefix)
-    request.headers['Authorization'] = authToken!;
-    request.headers['Accept'] = 'application/json';
-    request.headers['Accept-Language'] = 'en';
-    request.headers['x-portal'] = 'web';
-    request.headers['x-service-name'] = 'service-file';
-    request.headers['x-file-id'] = fileId;
-    request.headers['x-file-name'] = fileName;
-    request.headers['x-start-byte'] = '0';
-    request.headers['x-file-size'] = fileBytes.length.toString();
-    request.headers['x-resumable'] = 'true';
-    request.headers['x-relative-path'] = '';
-    request.headers['x-parent-id'] = folderId;
-    
-    if (customerHostname != null && customerHostname!.isNotEmpty) {
-      request.headers['x-customer-hostname'] = customerHostname!;
-    }
-    
-    // Don't set Content-Type for multipart - let the library handle it
-    
-    request.files.add(http.MultipartFile.fromBytes(
-      'file',
-      fileBytes,
-      filename: fileName,
-    ));
-    
-    final response = await request.send();
-    
-    if (response.statusCode != 200 && response.statusCode != 201) {
-      final responseBody = await response.stream.bytesToString();
-      throw Exception('Upload failed: ${response.statusCode} - $responseBody');
-    }
-    
-    EVLogger.info('File uploaded successfully to Angora DMS', {
-      'fileName': fileName,
-      'folderId': folderId,
-      'statusCode': response.statusCode
-    });
+  Future<void> _uploadToAngoraDMS(
+    List<int> fileBytes,
+    String fileName,
+    String folderId,
+  ) async {
+    await AngoraUploadService(
+      baseUrl: baseUrl!,
+      authToken: authToken!,
+      customerHostname: customerHostname,
+    ).uploadDocument(
+      parentFolderId: folderId,
+      fileName: fileName,
+      fileBytes:
+          fileBytes is Uint8List ? fileBytes : Uint8List.fromList(fileBytes),
+    );
   }
 }
